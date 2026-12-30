@@ -416,12 +416,6 @@ function noteEl(id, n, amount, cur) {
 
   what.append(icon, txt);
 
-  if (amount) {
-    const a = document.createElement("span");
-    a.className = "amt";
-    a.textContent = fmtMoney(amount, cur || "RUB");
-    what.appendChild(a);
-  }
 
   const x = document.createElement("button");
   x.className = "x";
