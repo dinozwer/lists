@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Общие списки</title>
+<style>
+:root{--bg:#f6f4f1;--card:#fff;--ink:#23201c;--muted:#8b8378;--acc:#c2703d}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:560px;margin:0 auto;padding:16px 16px 90px}
+h1{font-size:22px;margin:14px 0 6px}
+.sub{color:var(--muted);font-size:14px;margin:0 0 14px}
+label{font-size:13px;color:var(--muted)}
+.card{background:var(--card);border-radius:16px;padding:14px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+input[type=text],select,textarea{width:100%;padding:11px 12px;border:1px solid #ddd6cc;border-radius:12px;background:#fff;font:inherit}
+button{border:0;border-radius:12px;padding:11px 14px;background:var(--acc);color:#fff;font:inherit;cursor:pointer}
+button.ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+button.mini{background:none;border:0;color:var(--muted);padding:6px 8px;font-size:14px}
+.row{display:flex;gap:8px;align-items:center}
+.item{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;background:#fff;border-radius:14px;margin-bottom:8px}
+.item .t{flex:1;line-height:1.35;cursor:pointer}
+.item.done .t{text-decoration:line-through;color:var(--muted)}
+.chk{width:24px;height:24px;border-radius:7px;border:2px solid #ccc4b8;display:grid;place-items:center;flex:0 0 auto;cursor:pointer;background:#fff;color:#fff;font-size:15px}
+.chk.on{background:var(--acc);border-color:var(--acc)}
+.note{background:#fff;border-radius:12px;padding:10px 12px;margin-bottom:8px;border-left:3px solid var(--acc)}
+.note .what{font-size:15px;line-height:1.35;word-break:break-word}
+.note .meta{font-size:12px;color:var(--muted);margin-top:3px}
+.screen{display:none}
+.screen.on{display:block}
+.empty{color:var(--muted);font-size:14px;padding:14px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <section id="home" class="screen on">
+    <h1>Общие списки</h1>
+    <p class="sub">Создай список, отправь ссылку — и правки увидят все.</p>
+
+    <div class="card">
+      <label>Новый список</label>
+      <div class="row" style="margin-top:8px">
+        <input type="text" id="newTitle" placeholder="Продукты, фильмы, дела…" maxlength="60">
+        <button id="btnCreate">Создать</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <label>Есть код или ссылка от друга?</label>
+      <div class="row" style="margin-top:8px">
+        <input type="text" id="joinCode" placeholder="ABC123" maxlength="60">
+        <button class="ghost" id="btnJoin">Войти</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="list" class="screen">
+    <div class="row" style="justify-content:space-between;margin-top:12px">
+      <button class="mini" id="btnHome">← К спискам</button>
+      <button class="ghost" id="btnShare" style="padding:8px 12px">Поделиться</button>
+    </div>
+    <h1 id="listTitle">Загрузка…</h1>
+    <p class="sub" id="listCode"></p>
+
+    <div id="items"></div>
+
+    <div class="row" style="margin-top:12px">
+      <input type="text" id="newItem" placeholder="Добавить пункт…" maxlength="140">
+      <button id="btnAddItem">+</button>
+    </div>
+  </section>
+
+  <section id="item" class="screen">
+    <button class="mini" id="btnBack" style="margin-top:12px">← К списку</button>
+    <h1 id="itemTitle"></h1>
+
+    <div id="notes"></div>
+
+    <div class="card">
+      <label>Добавить заметку</label>
+      <div class="row" style="margin-top:8px">
+        <select id="noteKind" style="width:120px;flex:0 0 auto">
+          <option value="note">Заметка</option>
+          <option value="price">Цена</option>
+          <option value="rate">Оценка</option>
+          <option value="date">Дата</option>
+        </select>
+        <input type="text" id="noteText" placeholder="340 ₽, 7/10, до пятницы…" maxlength="200">
+        <button id="btnAddNote">+</button>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {
+  getFirestore, doc, getDoc, setDoc, addDoc, deleteDoc, updateDoc,
+  collection, onSnapshot, serverTimestamp
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCefluxKaAEPe_c8v1KoxNnO6K7i4IQG48",
+  authDomain: "kakadu-lists.firebaseapp.com",
+  projectId: "kakadu-lists",
+  storageBucket: "kakadu-lists.firebasestorage.app",
+  messagingSenderId: "247535563112",
+  appId: "1:247535563112:web:be3c7a3fb3984ec4c3a6dd"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const KIND_ICON = { note: "💬", price: "💰", rate: "⭐", date: "📅" };
+
+let curList = null, curItem = null;
+let unsubList = [], unsubNotes = null;
+
+const $ = id => document.getElementById(id);
+const show = id => document.querySelectorAll(".screen")
+  .forEach(s => s.classList.toggle("on", s.id === id));
+const timeOf = ts => (ts && ts.toDate) ? ts.toDate().getTime() : Date.now();
+
+function newCode(n = 6) {
+  const rnd = crypto.getRandomValues(new Uint32Array(n));
+  return [...rnd].map(x => CODE_CHARS[x % CODE_CHARS.length]).join("");
+}
+
+function myName() {
+  let n = localStorage.getItem("myname");
+  if (!n) {
+    n = (prompt("Как тебя подписывать в заметках?") || "").trim().slice(0, 24) || "гость";
+    localStorage.setItem("myname", n);
+  }
+  return n;
+}
+
+function fmt(ts) {
+  if (!ts) return "…";
+  return ts.toDate().toLocaleString("ru-RU",
+    { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function stopListSubs() {
+  unsubList.forEach(u => u());
+  unsubList = [];
+  if (unsubNotes) { unsubNotes(); unsubNotes = null; }
+}
+
+async function createList() {
+  const title = $("newTitle").value.trim() || "Мой список";
+  let code;
+  do { code = newCode(); } while ((await getDoc(doc(db, "lists", code))).exists());
+  await setDoc(doc(db, "lists", code), {
+    title, createdAt: serverTimestamp(), owner: auth.currentUser.uid
+  });
+  openList(code);
+}
+
+async function join() {
+  const raw = $("joinCode").value.trim();
+  const code = (raw.split("list=")[1] || raw).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!code) return;
+  const snap = await getDoc(doc(db, "lists", code));
+  if (!snap.exists()) { alert("Такого списка нет — проверь код."); return; }
+  openList(code);
+}
+
+function openList(code) {
+  stopListSubs();
+  curList = code;
+  curItem = null;
+  history.replaceState(null, "", "?list=" + code);
+  $("listCode").textContent = "код списка: " + code;
+  $("listTitle").textContent = "Загрузка…";
+  $("items").innerHTML = "";
+  show("list");
+
+  unsubList.push(onSnapshot(doc(db, "lists", code), snap => {
+    if (!snap.exists()) { $("listTitle").textContent = "Список не найден"; return; }
+    const t = snap.data().title;
+    $("listTitle").textContent = t;
+    document.title = t;
+  }, err => { $("listTitle").textContent = "Нет доступа к списку"; console.error(err); }));
+
+  unsubList.push(onSnapshot(collection(db, "lists", code, "items"), snap => {
+    const box = $("items");
+    box.innerHTML = "";
+    if (snap.empty) {
+      const e = document.createElement("div");
+      e.className = "empty";
+      e.textContent = "Пока пусто. Добавь первый пункт ниже.";
+      box.appendChild(e);
+      return;
+    }
+    const docs = snap.docs.slice().sort((a, b) =>
+      timeOf(a.data().createdAt) - timeOf(b.data().createdAt));
+    docs.forEach(d => box.appendChild(itemEl(d.id, d.data())));
+  }, err => {
+    $("items").innerHTML = '<div class="empty">Не удалось загрузить пункты</div>';
+    console.error(err);
+  }));
+}
+
+function itemEl(id, d) {
+  const el = document.createElement("div");
+  el.className = "item" + (d.done ? " done" : "");
+
+  const chk = document.createElement("div");
+  chk.className = "chk" + (d.done ? " on" : "");
+  chk.textContent = d.done ? "✓" : "";
+  chk.onclick = () => updateDoc(doc(db, "lists", curList, "items", id), { done: !d.done });
+
+  const t = document.createElement("div");
+  t.className = "t";
+  t.textContent = d.text;
+  t.onclick = () => openItem(id, d.text);
+
+  const del = document.createElement("button");
+  del.className = "mini";
+  del.textContent = "✕";
+  del.onclick = () => {
+    if (confirm("Удалить пункт «" + d.text + "»?")) {
+      deleteDoc(doc(db, "lists", curList, "items", id));
+    }
+  };
+
+  el.append(chk, t, del);
+  return el;
+}
+
+async function addItem() {
+  const input = $("newItem");
+  const text = input.value.trim();
+  if (!text || !curList) return;
+  input.value = "";
+  await addDoc(collection(db, "lists", curList, "items"), {
+    text, done: false, createdAt: serverTimestamp()
+  });
+}
+
+function openItem(id, text) {
+  curItem = id;
+  if (unsubNotes) { unsubNotes(); unsubNotes = null; }
+  $("itemTitle").textContent = text;
+  $("notes").innerHTML = "";
+  show("item");
+
+  unsubNotes = onSnapshot(collection(db, "lists", curList, "items", id, "notes"), snap => {
+    const box = $("notes");
+    box.innerHTML = "";
+    if (snap.empty) {
+      const e = document.createElement("div");
+      e.className = "empty";
+      e.textContent = "Заметок ещё нет.";
+      box.appendChild(e);
+      return;
+    }
+    const docs = snap.docs.slice().sort((a, b) =>
+      timeOf(a.data().createdAt) - timeOf(b.data().createdAt));
+    docs.forEach(d => {
+      const n = d.data();
+      const el = document.createElement("div");
+      el.className = "note";
+
+      const what = document.createElement("div");
+      what.className = "what";
+      what.textContent = (KIND_ICON[n.kind] || "💬") + " " + n.text;
+
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = (n.author || "гость") + " · " + fmt(n.createdAt);
+
+      el.append(what, meta);
+      box.appendChild(el);
+    });
+  });
+}
+
+async function addNote() {
+  const input = $("noteText");
+  const text = input.value.trim();
+  if (!text || !curList || !curItem) return;
+  input.value = "";
+  await addDoc(collection(db, "lists", curList, "items", curItem, "notes"), {
+    text, kind: $("noteKind").value, author: myName(), createdAt: serverTimestamp()
+  });
+}
+
+async function share() {
+  const url = location.origin + location.pathname + "?list=" + curList;
+  if (navigator.share) {
+    try { await navigator.share({ title: "Список", text: "Присоединяйся к списку", url }); return; }
+    catch (e) { }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    alert("Ссылка скопирована: " + url);
+  } catch (e) {
+    prompt("Скопируй ссылку:", url);
+  }
+}
+
+$("btnCreate").onclick = createList;
+$("btnJoin").onclick = join;
+$("btnAddItem").onclick = addItem;
+$("btnAddNote").onclick = addNote;
+$("btnShare").onclick = share;
+$("btnHome").onclick = () => { stopListSubs(); curList = null; show("home"); };
+$("btnBack").onclick = () => { if (unsubNotes) { unsubNotes(); unsubNotes = null; } curItem = null; show("list"); };
+$("newItem").addEventListener("keydown", e => { if (e.key === "Enter") addItem(); });
+$("noteText").addEventListener("keydown", e => { if (e.key === "Enter") addNote(); });
+$("newTitle").addEventListener("keydown", e => { if (e.key === "Enter") createList(); });
+$("joinCode").addEventListener("keydown", e => { if (e.key === "Enter") join(); });
+
+(async () => {
+  try {
+    await signInAnonymously(auth);
+  } catch (e) {
+    alert("Не получилось войти. Проверь, что в Firebase включён анонимный вход (Authentication → Sign-in method → Anonymous).");
+    console.error(e);
+    return;
+  }
+  const code = new URLSearchParams(location.search).get("list");
+  if (code) openList(code.trim().toUpperCase());
+})();
+</script>
+</body>
+</html>
