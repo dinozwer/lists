@@ -402,13 +402,13 @@ function renderItemTotal(map) {
 
 function noteEl(id, n, amount, cur) {
   const el = document.createElement("div");
-  el.className = "note" + (n.kind === "price" ? " price" : "");
+  el.className = "note" + (amount ? " price" : "");
 
   const what = document.createElement("div");
   what.className = "what";
 
   const icon = document.createElement("span");
-  icon.textContent = KIND_ICON[n.kind] || "💬";
+  icon.textContent = amount ? "💰" : (KIND_ICON[n.kind] || "💬");
 
   const txt = document.createElement("span");
   txt.className = "txt";
@@ -416,7 +416,7 @@ function noteEl(id, n, amount, cur) {
 
   what.append(icon, txt);
 
-  if (n.kind === "price" && amount) {
+  if (amount) {
     const a = document.createElement("span");
     a.className = "amt";
     a.textContent = fmtMoney(amount, cur || "RUB");
@@ -473,10 +473,8 @@ function openItem(id, text) {
     snap.forEach(d => {
       const n = d.data();
       let amount = n.amount, cur = n.currency;
-      if (n.kind === "price") {
-        if (!amount) { const m = detectMoney(n.text, "price"); if (m) { amount = m.amount; cur = m.cur; } }
-        if (amount) sums[cur || "RUB"] = (sums[cur || "RUB"] || 0) + amount;
-      }
+      if (!amount) { const m = detectMoney(n.text, n.kind === "price" ? "price" : "note"); if (m) { amount = m.amount; cur = m.cur; } }
+      if (amount) sums[cur || "RUB"] = (sums[cur || "RUB"] || 0) + amount;
       box.appendChild(noteEl(d.id, n, amount, cur));
     });
 
