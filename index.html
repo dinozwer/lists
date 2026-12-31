@@ -49,6 +49,9 @@ button.mini{background:none;border:0;color:var(--muted);padding:6px 8px;font-siz
 .edrow input[type=text]{padding:8px 10px;flex:1;min-width:120px}
 .edrow select{padding:8px 10px}
 .edrow button{padding:8px 11px;font-size:14px}
+.mcount{font-size:12px;color:var(--ok);margin-top:2px}
+.titlerow{display:flex;align-items:center;gap:6px}
+.titlerow h1{flex:1;min-width:0;word-break:break-word}
 </style>
 </head>
 <body>
@@ -80,7 +83,10 @@ button.mini{background:none;border:0;color:var(--muted);padding:6px 8px;font-siz
       <button class="mini" id="btnHome">← К спискам</button>
       <button class="ghost" id="btnShare" style="padding:8px 12px">Поделиться</button>
     </div>
-    <h1 id="listTitle">Загрузка…</h1>
+    <div class="titlerow">
+      <h1 id="listTitle">Загрузка…</h1>
+      <button class="mini" id="btnRename" title="Переименовать список">✎</button>
+    </div>
     <p class="sub" id="listCode"></p>
 
     <div id="listTotal" class="total" style="display:none"></div>
@@ -168,7 +174,7 @@ function rememberList(code, title) {
  if (!code) return;
  const arr = loadMyLists();
  const old = arr.filter(function (x) { return x.code === code; })[0];
- const item = { code: code, title: title || (old && old.title) || "", at: Date.now(), gone: false };
+ const item = { code: code, title: title || (old && old.title) || "", at: Date.now(), gone: false, total: (old && typeof old.total === "number") ? old.total : undefined, done: (old && typeof old.done === "number") ? old.done : undefined };
  const rest = arr.filter(function (x) { return x.code !== code; });
  rest.unshift(item);
  saveMyLists(rest.slice(0, 50));
@@ -189,6 +195,12 @@ function ensureMyListsUI() {
  box.id = "myListsBox";
  card.append(lab, box);
  anchor.parentNode.insertBefore(card, anchor);
+}
+function myCountText(it) {
+ if (it.gone) return "";
+ if (typeof it.total !== "number") return "";
+ if (!it.total) return "пока пусто";
+ return "отмечено " + (it.done || 0) + " из " + it.total;
 }
 function renderMyLists() {
  ensureMyListsUI();
@@ -214,7 +226,10 @@ function renderMyLists() {
   const cd = document.createElement("div");
   cd.className = "mcode";
   cd.textContent = it.gone ? ("код " + it.code + " · не найден") : ("код " + it.code);
-  mt.append(nm, cd);
+  const mc = document.createElement("div");
+  mc.className = "mcount";
+  mc.textContent = myCountText(it);
+  mt.append(nm, cd, mc);
   const mx = document.createElement("button");
   mx.className = "mx";
   mx.textContent = "✕";
@@ -242,6 +257,10 @@ async function refreshMyListTitles() {
      const t = s.data().title;
      if (t && t !== it.title) { it.title = t; changed = true; }
      if (it.gone) { it.gone = false; changed = true; }
+     const qs = await getDocs(collection(db, "lists", it.code, "items"));
+     let tt = 0, dd = 0;
+     qs.forEach(function (d) { tt++; if (d.data().done) dd++; });
+     if (it.total !== tt || it.done !== dd) { it.total = tt; it.done = dd; changed = true; }
     } else if (!it.gone) { it.gone = true; changed = true; }
    } catch (e) { }
   }
@@ -548,7 +567,8 @@ function openList(code) {
   unsubList.push(onSnapshot(doc(db, "lists", code), snap => {
     if (!snap.exists()) { $("listTitle").textContent = "Список не найден"; return; }
     const t = snap.data().title;
-    $("listTitle").textContent = t;
+    const h1t = $("listTitle");
+    if (h1t && !h1t.querySelector("input")) h1t.textContent = t;
     document.title = t;
  rememberList(code, t);
   }, err => { $("listTitle").textContent = "Нет доступа к списку"; console.error(err); }));
@@ -572,6 +592,47 @@ function openList(code) {
     $("items").appendChild(e);
     console.error(err);
   }));
+}
+
+/* ---------- переименование списка ---------- */
+
+function renameList() {
+ const h1 = $("listTitle");
+ if (!curList || !h1 || h1.querySelector("input")) return;
+ const oldTitle = h1.textContent;
+ const er = document.createElement("div");
+ er.className = "edrow";
+ const inp = document.createElement("input");
+ inp.type = "text";
+ inp.value = oldTitle;
+ inp.maxLength = 60;
+ const ok = document.createElement("button");
+ ok.textContent = "Сохранить";
+ const no = document.createElement("button");
+ no.className = "mini";
+ no.textContent = "Отмена";
+ er.append(inp, ok, no);
+ h1.textContent = "";
+ h1.appendChild(er);
+ inp.focus();
+ try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) { }
+ function cancel() { h1.textContent = oldTitle; }
+ no.onclick = cancel;
+ ok.onclick = async function () {
+  const v = inp.value.trim();
+  if (!v) { inp.focus(); return; }
+  if (v === oldTitle) { cancel(); return; }
+  try {
+   await updateDoc(doc(db, "lists", curList), { title: v });
+   h1.textContent = v;
+   document.title = v;
+   rememberList(curList, v);
+  } catch (e) { console.error(e); cancel(); }
+ };
+ inp.addEventListener("keydown", function (ev) {
+  if (ev.key === "Enter") { ev.preventDefault(); ok.click(); }
+  if (ev.key === "Escape") cancel();
+ });
 }
 
 /* ---------- экран пункта и заметок ---------- */
@@ -716,6 +777,7 @@ $("btnJoin").onclick = join;
 $("btnAddItem").onclick = addItem;
 $("btnAddNote").onclick = addNote;
 $("btnShare").onclick = share;
+$("btnRename").onclick = renameList;
 $("btnHome").onclick = () => { stopListSubs(); curList = null; try { history.replaceState(null, "", location.pathname); } catch (e) { } show("home"); document.title = "Общие списки"; renderMyLists(); refreshMyListTitles(); };
 $("btnBack").onclick = () => { if (unsubNotes) { unsubNotes(); unsubNotes = null; } curItem = null; show("list"); };
 $("newItem").addEventListener("keydown", e => { if (e.key === "Enter") addItem(); });
