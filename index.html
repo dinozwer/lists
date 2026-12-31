@@ -40,6 +40,15 @@ button.mini{background:none;border:0;color:var(--muted);padding:6px 8px;font-siz
 .screen{display:none}
 .screen.on{display:block}
 .empty{color:var(--muted);font-size:14px;padding:14px;text-align:center}
+.myitem{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid #eee6db;border-radius:12px;margin-top:8px;cursor:pointer;background:#fff}
+.myitem .mt{flex:1;min-width:0}
+.myitem .mname{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.myitem .mcode{font-size:12px;color:var(--muted);margin-top:2px}
+.myitem .mx{background:none;border:0;color:#c9c0b4;font-size:13px;padding:6px 8px;cursor:pointer}
+.edrow{display:flex;gap:6px;align-items:center;width:100%;flex-wrap:wrap}
+.edrow input[type=text]{padding:8px 10px;flex:1;min-width:120px}
+.edrow select{padding:8px 10px}
+.edrow button{padding:8px 11px;font-size:14px}
 </style>
 </head>
 <body>
@@ -147,6 +156,178 @@ let unsubList = [], unsubNotes = null;
 let items = [];
 let itemsCache = {};
 let sortMode = localStorage.getItem("sortmode") || "added";
+
+let refreshingTitles = false;
+function loadMyLists() {
+ try { const a = JSON.parse(localStorage.getItem("mylists") || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+}
+function saveMyLists(arr) {
+ try { localStorage.setItem("mylists", JSON.stringify(arr)); } catch (e) { }
+}
+function rememberList(code, title) {
+ if (!code) return;
+ const arr = loadMyLists();
+ const old = arr.filter(function (x) { return x.code === code; })[0];
+ const item = { code: code, title: title || (old && old.title) || "", at: Date.now(), gone: false };
+ const rest = arr.filter(function (x) { return x.code !== code; });
+ rest.unshift(item);
+ saveMyLists(rest.slice(0, 50));
+ renderMyLists();
+ setTimeout(refreshMyListTitles, 300);
+}
+function ensureMyListsUI() {
+ if (document.getElementById("myListsBox")) return;
+ const joinInput = document.getElementById("joinCode");
+ if (!joinInput) return;
+ const anchor = joinInput.closest(".card");
+ if (!anchor || !anchor.parentNode) return;
+ const card = document.createElement("div");
+ card.className = "card";
+ const lab = document.createElement("label");
+ lab.textContent = "Мои списки";
+ const box = document.createElement("div");
+ box.id = "myListsBox";
+ card.append(lab, box);
+ anchor.parentNode.insertBefore(card, anchor);
+}
+function renderMyLists() {
+ ensureMyListsUI();
+ const box = document.getElementById("myListsBox");
+ if (!box) return;
+ const arr = loadMyLists();
+ box.innerHTML = "";
+ if (!arr.length) {
+  const e = document.createElement("div");
+  e.className = "empty";
+  e.textContent = "Открытые списки появятся здесь — их можно будет открыть без ссылки.";
+  box.appendChild(e);
+  return;
+ }
+ arr.forEach(function (it) {
+  const row = document.createElement("div");
+  row.className = "myitem";
+  const mt = document.createElement("div");
+  mt.className = "mt";
+  const nm = document.createElement("div");
+  nm.className = "mname";
+  nm.textContent = it.title || ("Список " + it.code);
+  const cd = document.createElement("div");
+  cd.className = "mcode";
+  cd.textContent = it.gone ? ("код " + it.code + " · не найден") : ("код " + it.code);
+  mt.append(nm, cd);
+  const mx = document.createElement("button");
+  mx.className = "mx";
+  mx.textContent = "✕";
+  mx.title = "Убрать из моих списков";
+  mx.onclick = function (ev) {
+   ev.stopPropagation();
+   saveMyLists(loadMyLists().filter(function (x) { return x.code !== it.code; }));
+   renderMyLists();
+  };
+  row.append(mt, mx);
+  row.onclick = function () { openList(it.code); };
+  box.appendChild(row);
+ });
+}
+async function refreshMyListTitles() {
+ if (refreshingTitles) return;
+ refreshingTitles = true;
+ try {
+  const arr = loadMyLists();
+  let changed = false;
+  for (const it of arr) {
+   try {
+    const s = await getDoc(doc(db, "lists", it.code));
+    if (s.exists()) {
+     const t = s.data().title;
+     if (t && t !== it.title) { it.title = t; changed = true; }
+     if (it.gone) { it.gone = false; changed = true; }
+    } else if (!it.gone) { it.gone = true; changed = true; }
+   } catch (e) { }
+  }
+  if (changed) { saveMyLists(arr); renderMyLists(); }
+ } finally { refreshingTitles = false; }
+}
+function editItem(tBox, d) {
+ if (tBox.querySelector("input")) return;
+ const kids = Array.from(tBox.childNodes);
+ const inp = document.createElement("input");
+ inp.type = "text";
+ inp.value = d.text;
+ inp.maxLength = 140;
+ const ok = document.createElement("button");
+ ok.textContent = "Сохранить";
+ const no = document.createElement("button");
+ no.className = "mini";
+ no.textContent = "Отмена";
+ const row = document.createElement("div");
+ row.className = "edrow";
+ row.onclick = function (ev) { ev.stopPropagation(); };
+ row.append(inp, ok, no);
+ tBox.innerHTML = "";
+ tBox.appendChild(row);
+ inp.focus();
+ try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) { }
+ const cancel = function () { tBox.innerHTML = ""; kids.forEach(function (k) { tBox.appendChild(k); }); };
+ no.onclick = cancel;
+ ok.onclick = async function () {
+  const v = inp.value.trim();
+  if (!v) { inp.focus(); return; }
+  if (v === d.text) { cancel(); return; }
+  try { await updateDoc(doc(db, "lists", curList, "items", d.id), { text: v }); } catch (e) { console.error(e); cancel(); }
+ };
+ inp.addEventListener("keydown", function (ev) {
+  if (ev.key === "Enter") { ev.preventDefault(); ok.click(); }
+  if (ev.key === "Escape") cancel();
+ });
+}
+function editNote(el, id, n) {
+ if (el.querySelector(".edrow")) return;
+ const kids = Array.from(el.childNodes);
+ const row = document.createElement("div");
+ row.className = "edrow";
+ const sel = document.createElement("select");
+ sel.style.width = "118px";
+ sel.style.flex = "0 0 auto";
+ [["note", "Заметка"], ["price", "Цена"], ["rate", "Оценка"], ["date", "Дата"]].forEach(function (p) {
+  const o = document.createElement("option");
+  o.value = p[0];
+  o.textContent = p[1];
+  if (p[0] === (n.kind || "note")) o.selected = true;
+  sel.appendChild(o);
+ });
+ const inp = document.createElement("input");
+ inp.type = "text";
+ inp.value = n.text;
+ inp.maxLength = 200;
+ const ok = document.createElement("button");
+ ok.textContent = "Сохранить";
+ const no = document.createElement("button");
+ no.className = "mini";
+ no.textContent = "Отмена";
+ row.append(sel, inp, ok, no);
+ el.innerHTML = "";
+ el.appendChild(row);
+ inp.focus();
+ try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) { }
+ const cancel = function () { el.innerHTML = ""; kids.forEach(function (k) { el.appendChild(k); }); };
+ no.onclick = cancel;
+ ok.onclick = async function () {
+  const v = inp.value.trim();
+  if (!v) { inp.focus(); return; }
+  let kind = sel.value;
+  const money = detectMoney(v, kind);
+  if (kind === "note" && money) kind = "price";
+  const payload = { text: v, kind: kind };
+  if (kind === "price" && money) { payload.amount = money.amount; payload.currency = money.cur; }
+  else { payload.amount = null; payload.currency = null; }
+  try { await updateDoc(doc(db, "lists", curList, "items", curItem, "notes", id), payload); } catch (e) { console.error(e); cancel(); }
+ };
+ inp.addEventListener("keydown", function (ev) {
+  if (ev.key === "Enter") { ev.preventDefault(); ok.click(); }
+  if (ev.key === "Escape") cancel();
+ });
+}
 
 const $ = id => document.getElementById(id);
 const show = id => document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === id));
@@ -324,7 +505,12 @@ function itemEl(d) {
     await deleteDoc(doc(db, "lists", curList, "items", d.id));
   };
 
-  el.append(chk, t, del);
+  const ed = document.createElement("button");
+ ed.className = "mini";
+ ed.textContent = "✎";
+ ed.title = "Изменить пункт";
+ ed.onclick = () => editItem(t, d);
+ el.append(chk, t, ed, del);
   return el;
 }
 
@@ -351,7 +537,8 @@ function openList(code) {
   items = [];
   itemsCache = {};
   history.replaceState(null, "", "?list=" + code);
-  $("listCode").textContent = "код списка: " + code;
+  rememberList(code, "");
+ $("listCode").textContent = "код списка: " + code;
   $("listTitle").textContent = "Загрузка…";
   $("items").innerHTML = "";
   $("listTotal").style.display = "none";
@@ -363,6 +550,7 @@ function openList(code) {
     const t = snap.data().title;
     $("listTitle").textContent = t;
     document.title = t;
+ rememberList(code, t);
   }, err => { $("listTitle").textContent = "Нет доступа к списку"; console.error(err); }));
 
   const q = query(collection(db, "lists", code, "items"), orderBy("createdAt", "asc"));
@@ -422,7 +610,13 @@ function noteEl(id, n, amount, cur) {
   x.textContent = "✕";
   x.title = "Удалить заметку";
   x.onclick = () => { if (confirm("Удалить заметку?")) deleteDoc(doc(db, "lists", curList, "items", curItem, "notes", id)); };
-  what.appendChild(x);
+  const ed = document.createElement("button");
+ ed.className = "x";
+ ed.textContent = "✎";
+ ed.title = "Изменить заметку";
+ ed.onclick = () => editNote(el, id, n);
+ what.appendChild(ed);
+ what.appendChild(x);
 
   const meta = document.createElement("div");
   meta.className = "meta";
@@ -522,7 +716,7 @@ $("btnJoin").onclick = join;
 $("btnAddItem").onclick = addItem;
 $("btnAddNote").onclick = addNote;
 $("btnShare").onclick = share;
-$("btnHome").onclick = () => { stopListSubs(); curList = null; show("home"); };
+$("btnHome").onclick = () => { stopListSubs(); curList = null; try { history.replaceState(null, "", location.pathname); } catch (e) { } show("home"); renderMyLists(); refreshMyListTitles(); };
 $("btnBack").onclick = () => { if (unsubNotes) { unsubNotes(); unsubNotes = null; } curItem = null; show("list"); };
 $("newItem").addEventListener("keydown", e => { if (e.key === "Enter") addItem(); });
 $("noteText").addEventListener("keydown", e => { if (e.key === "Enter") addNote(); });
@@ -538,7 +732,10 @@ $("joinCode").addEventListener("keydown", e => { if (e.key === "Enter") join(); 
     return;
   }
   renderSorts();
-  const code = new URLSearchParams(location.search).get("list");
+  ensureMyListsUI();
+ renderMyLists();
+ refreshMyListTitles();
+ const code = new URLSearchParams(location.search).get("list");
   if (code) openList(code.trim().toUpperCase());
 })();
 </script>
