@@ -196,7 +196,8 @@ input.sw{-webkit-appearance:none;appearance:none;overflow:hidden}
         <input type="text" id="noteText" placeholder="340 ₽, 7/10, до пятницы…" maxlength="200">
         <button id="btnAddNote">+</button>
       </div>
-      <div class="hint">Цена считается, если в тексте есть число с ₽, руб, $, €, ₸ или грн — даже когда выбран тип «Заметка». Обычный текст в сумму не попадает.</div>
+      <div id="rateRow" class="chips ratepick" style="display:none"></div>
+      <div class="hint">Цена считается, если в тексте есть число с ₽, руб, $, €, ₸ или грн — даже когда выбран тип «Заметка». Обычный текст в сумму не попадает. Оценка: выбери тип «Оценка» и нажми число от 1 до 10 — она появится в списке как ⭐ N/10.</div>
     </div>
   </section>
 
@@ -669,43 +670,6 @@ function renderItems() {
   arr.forEach(d => box.appendChild(itemEl(d)));
 }
 
-function ratePick(t, d) {
-  if (t.querySelector(".edrow")) return;
-  const kids = Array.from(t.childNodes);
-  const cur = (typeof d.rate === "number") ? d.rate : null;
-  const row = document.createElement("div");
-  row.className = "edrow ratepick";
-  row.onclick = function (ev) { ev.stopPropagation(); };
-  function cancel() { t.innerHTML = ""; kids.forEach(function (k) { t.appendChild(k); }); }
-  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].forEach(function (n) {
-    const b = document.createElement("button");
-    b.className = "chip" + (cur === n ? " on" : "");
-    b.textContent = n;
-    b.onclick = async function () {
-      try { await updateDoc(doc(db, "lists", curList, "items", d.id), { rate: n }); }
-      catch (e) { console.error(e); cancel(); }
-    };
-    row.appendChild(b);
-  });
-  if (cur !== null) {
-    const cl = document.createElement("button");
-    cl.className = "mini";
-    cl.textContent = "Убрать оценку";
-    cl.onclick = async function () {
-      try { await updateDoc(doc(db, "lists", curList, "items", d.id), { rate: null }); }
-      catch (e) { console.error(e); cancel(); }
-    };
-    row.appendChild(cl);
-  }
-  const no = document.createElement("button");
-  no.className = "mini";
-  no.textContent = "Отмена";
-  no.onclick = cancel;
-  row.appendChild(no);
-  t.innerHTML = "";
-  t.appendChild(row);
-}
-
 function itemEl(d) {
   const el = document.createElement("div");
   el.className = "item" + (d.done ? " done" : "");
@@ -732,9 +696,8 @@ function itemEl(d) {
   if (rv !== null) {
     const rs = document.createElement("span");
     rs.className = "rate";
-    rs.title = "Оценка";
+    rs.title = "Оценка из заметки";
     rs.textContent = "⭐ " + rv + "/10";
-    rs.onclick = (ev) => { ev.stopPropagation(); ratePick(t, d); };
     t.appendChild(rs);
   }
   t.onclick = () => openItem(d.id, d.text);
@@ -756,12 +719,7 @@ function itemEl(d) {
  ed.textContent = "✎";
  ed.title = "Изменить пункт";
  ed.onclick = () => editItem(t, d);
-   const rb = document.createElement("button");
-  rb.className = "mini";
-  rb.textContent = rv !== null ? "⭐" : "☆";
-  rb.title = rv !== null ? "Изменить оценку" : "Поставить оценку";
-  rb.onclick = (ev) => { ev.stopPropagation(); ratePick(t, d); };
-  el.append(chk, t, rb, ed, del);
+  el.append(chk, t, ed, del);
   return el;
 }
 
@@ -938,10 +896,11 @@ async function reconcile(itemId, sums) {
 }
 
 async function reconcileRate(itemId, avg) {
-  if (avg === null || !isFinite(avg)) return;
   const cur = itemsCache[itemId] && itemsCache[itemId].rate;
-  if (typeof cur === "number") return;
-  try { await updateDoc(doc(db, "lists", curList, "items", itemId), { rate: Math.round(avg * 10) / 10 }); }
+  const curVal = (typeof cur === "number") ? cur : null;
+  const val = (avg === null || !isFinite(avg)) ? null : Math.round(avg * 10) / 10;
+  if (curVal === val) return;
+  try { await updateDoc(doc(db, "lists", curList, "items", itemId), { rate: val }); }
   catch (e) { console.warn(e); }
 }
 
@@ -952,6 +911,7 @@ function openItem(id, text) {
   $("notes").innerHTML = "";
   $("itemTotal").style.display = "none";
   show("item");
+  syncRateRow();
 
   const q = query(collection(db, "lists", curList, "items", id, "notes"), orderBy("createdAt", "asc"));
 
@@ -980,7 +940,7 @@ function openItem(id, text) {
 
     renderItemTotal(sums);
     reconcile(id, sums);
-    if (rcnt) reconcileRate(id, rsum / rcnt);
+    reconcileRate(id, rcnt ? rsum / rcnt : null);
   });
 }
 
@@ -1020,6 +980,41 @@ async function addNote() {
   }
 }
 
+function renderRateRow() {
+  const box = $("rateRow");
+  if (!box || box.childNodes.length) return;
+  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].forEach(function (n) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip";
+    b.textContent = n;
+    b.onclick = function (ev) { ev.preventDefault(); addRate(n); };
+    box.appendChild(b);
+  });
+}
+function syncRateRow() {
+  const box = $("rateRow");
+  const sel = $("noteKind");
+  if (!box || !sel) return;
+  if (sel.value === "rate") { renderRateRow(); box.style.display = "flex"; }
+  else box.style.display = "none";
+}
+async function addRate(n) {
+  if (!curList || !curItem) return;
+  const input = $("noteText");
+  const comment = input.value.trim();
+  const text = comment ? (n + "/10 · " + comment) : (n + "/10");
+  const payload = { text: text, kind: "rate", rating: n, author: myName(), createdAt: serverTimestamp() };
+  input.value = "";
+  try {
+    await addDoc(collection(db, "lists", curList, "items", curItem, "notes"), payload);
+  } catch (e) {
+    console.error(e);
+    input.value = comment;
+    alert(navigator.onLine ? "Не получилось добавить оценку. Попробуй ещё раз." : "Нет связи — оценка не сохранилась. Попробуй, когда сеть вернётся.");
+  }
+}
+
 /* ---------- поделиться ---------- */
 
 async function share() {
@@ -1042,6 +1037,7 @@ $("btnCreate").onclick = createList;
 $("btnJoin").onclick = join;
 $("btnAddItem").onclick = addItem;
 $("btnAddNote").onclick = addNote;
+$("noteKind").onchange = syncRateRow;
 $("btnShare").onclick = share;
 $("btnRename").onclick = renameList;
 $("btnHome").onclick = () => { stopListSubs(); curList = null; try { history.replaceState(null, "", location.pathname); } catch (e) { } show("home"); document.title = "Общие списки"; renderMyLists(); refreshMyListTitles(); };
