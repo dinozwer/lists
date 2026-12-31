@@ -716,7 +716,7 @@ $("btnJoin").onclick = join;
 $("btnAddItem").onclick = addItem;
 $("btnAddNote").onclick = addNote;
 $("btnShare").onclick = share;
-$("btnHome").onclick = () => { stopListSubs(); curList = null; try { history.replaceState(null, "", location.pathname); } catch (e) { } show("home"); renderMyLists(); refreshMyListTitles(); };
+$("btnHome").onclick = () => { stopListSubs(); curList = null; try { history.replaceState(null, "", location.pathname); } catch (e) { } show("home"); document.title = "Общие списки"; renderMyLists(); refreshMyListTitles(); };
 $("btnBack").onclick = () => { if (unsubNotes) { unsubNotes(); unsubNotes = null; } curItem = null; show("list"); };
 $("newItem").addEventListener("keydown", e => { if (e.key === "Enter") addItem(); });
 $("noteText").addEventListener("keydown", e => { if (e.key === "Enter") addNote(); });
