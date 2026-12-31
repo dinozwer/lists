@@ -52,10 +52,18 @@ button.mini{background:none;border:0;color:var(--muted);padding:6px 8px;font-siz
 .mcount{font-size:12px;color:var(--ok);margin-top:2px}
 .titlerow{display:flex;align-items:center;gap:6px}
 .titlerow h1{flex:1;min-width:0;word-break:break-word}
+.netbar{display:none;margin:0 0 10px;padding:9px 12px;border-radius:12px;font-size:13px;line-height:1.35;background:#fdf3e6;border:1px solid #efd3ac;color:#8a5a22}
+.netbar.on{display:block}
+.netbar.good{background:#f0f7f1;border-color:#cbe3d2;color:#39674b}
+.total .tline{margin-top:5px}
+.total .tline:first-child{margin-top:0}
+.total .tline b{font-size:15px}
+.total .tline.first b{font-size:19px}
 </style>
 </head>
 <body>
 <div class="wrap">
+ <div id="netBar" class="netbar"></div>
 
   <section id="home" class="screen on">
     <h1>Общие списки</h1>
@@ -130,7 +138,7 @@ button.mini{background:none;border:0;color:var(--muted);padding:6px 8px;font-siz
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  getFirestore, doc, getDoc, getDocs, setDoc, addDoc, deleteDoc, updateDoc, increment,
+  getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, getDocs, setDoc, addDoc, deleteDoc, updateDoc, increment,
   collection, onSnapshot, query, orderBy, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
@@ -145,7 +153,13 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = getFirestore(app);
+let db;
+try {
+  db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+} catch (e) {
+  console.warn("offline cache", e);
+  db = getFirestore(app);
+}
 
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const KIND_ICON = { note: "💬", price: "💰", rate: "⭐", date: "📅" };
@@ -372,29 +386,80 @@ function fmt(ts) {
 
 /* ---------- деньги ---------- */
 
-const MONEY_RE = /(\d[\d\s\u00A0]*(?:[.,]\d{1,2})?)\s*(₽|руб(?:лей|ля|ль)?\.?|rub|р(?![а-яёa-z])\.?|₸|тг\.?(?![а-яёa-z])|тенге|₴|грн\.?|гривен[а-я]*|\$|usd|долл[а-я]*|€|eur|евро)/i;
+const CUR_WORD = "(?:₽|руб(?:лей|ля|ль)?\\.?|rub|р(?![а-яёa-z])\\.?|₸|тг\\.?(?![а-яёa-z])|тенге|₴|грн\\.?|гривен[а-я]*|\\$|usd|долл[а-я]*|€|eur|евро)";
+const NUM_PART = "\\d[\\d\\s\\u00A0]*(?:[.,]\\d{1,2})?";
+const CUR_RE = new RegExp(CUR_WORD, "i");
+const NUM_RE = new RegExp("(" + NUM_PART + ")");
+const MONEY_G = new RegExp("(" + NUM_PART + ")\\s*" + CUR_WORD, "gi");
+const MUL_RE = new RegExp("(" + NUM_PART + ")\\s*[^\\d]{0,12}?[xх×*]\\s*[^\\d]{0,4}?(" + NUM_PART + ")", "i");
+const PO_RE = new RegExp("(" + NUM_PART + ")\\s*[^\\d]{0,16}?\\sпо\\s*[^\\d]{0,4}?(" + NUM_PART + ")", "i");
 
+function numOf(x) {
+  const v = parseFloat(String(x).replace(/[\s\u00A0]/g, "").replace(",", "."));
+  return isFinite(v) ? v : NaN;
+}
+
+function round2(v) { return Math.round(v * 100) / 100; }
+
+function curOf(s) {
+  const t = String(s || "").toLowerCase().trim();
+  if (!t) return null;
+  if (/₽/.test(t) || /руб/.test(t) || /rub/.test(t)) return "RUB";
+  if (/₸/.test(t) || /тг/.test(t) || /тенге/.test(t)) return "KZT";
+  if (/₴/.test(t) || /грн/.test(t) || /гривен/.test(t)) return "UAH";
+  if (/\$/.test(t) || /usd/.test(t) || /долл/.test(t)) return "USD";
+  if (/€/.test(t) || /eur/.test(t) || /евро/.test(t)) return "EUR";
+  if (/^р\.?$/.test(t)) return "RUB";
+  return null;
+}
+
+/* Понимает «150 ₽», «150», «3 × 80», «2 кг по 150», «хлеб 40 ₽ + молоко 90 ₽».
+   Обычный текст без цены и валюты денег не даёт. */
 function detectMoney(text, kind) {
-  const t = (text || "").trim();
-  const m = t.match(MONEY_RE);
-  if (m) {
-    const amount = parseFloat(m[1].replace(/[\s\u00A0]/g, "").replace(",", "."));
-    if (isFinite(amount) && amount > 0) {
-      const s = m[2].toLowerCase();
-      let cur = "RUB";
-      if (/₸|тг|тенге/.test(s)) cur = "KZT";
-      else if (/₴|грн|гривен/.test(s)) cur = "UAH";
-      else if (/\$|usd|долл/.test(s)) cur = "USD";
-      else if (/€|eur|евро/.test(s)) cur = "EUR";
-      return { amount: amount, cur: cur };
+  const t = String(text || "").replace(/\u00A0/g, " ").trim();
+  if (!t) return null;
+
+  const cm = t.match(CUR_RE);
+  const cur = cm ? curOf(cm[0]) : null;
+
+  const mul = t.match(MUL_RE);
+  if (mul) {
+    const a = numOf(mul[1]), b = numOf(mul[2]);
+    if (isFinite(a) && isFinite(b) && a > 0 && b > 0) return { amount: round2(a * b), cur: cur || "RUB" };
+  }
+
+  if (cur || kind === "price") {
+    const pm = t.match(PO_RE);
+    if (pm) {
+      const a = numOf(pm[1]), b = numOf(pm[2]);
+      if (isFinite(a) && isFinite(b) && a > 0 && b > 0) return { amount: round2(a * b), cur: cur || "RUB" };
     }
   }
+
+  const all = t.match(MONEY_G);
+  if (all && all.length) {
+    let sum = 0, c = null, n = 0;
+    all.forEach(function (part) {
+      const mm = part.match(new RegExp("^(" + NUM_PART + ")\\s*([\\s\\S]*)$", "i"));
+      if (!mm) return;
+      const v = numOf(mm[1]);
+      if (!isFinite(v) || v <= 0) return;
+      const cc = curOf(mm[2]) || cur || "RUB";
+      if (!c) c = cc;
+      if (cc === c) { sum += v; n++; }
+    });
+    if (n && sum > 0) return { amount: round2(sum), cur: c };
+  }
+
+  if (cur) {
+    const nm = t.match(NUM_RE);
+    if (nm) { const a = numOf(nm[1]); if (isFinite(a) && a > 0) return { amount: round2(a), cur: cur }; }
+    return null;
+  }
+
   if (kind === "price") {
-    const n = t.match(/(\d[\d\s\u00A0]*(?:[.,]\d{1,2})?)/);
-    if (n) {
-      const amount = parseFloat(n[1].replace(/[\s\u00A0]/g, "").replace(",", "."));
-      if (isFinite(amount) && amount > 0) return { amount: amount, cur: "RUB" };
-    }
+    const nm = t.match(NUM_RE);
+    if (nm) { const a = numOf(nm[1]); if (isFinite(a) && a > 0) return { amount: round2(a), cur: "RUB" }; }
   }
   return null;
 }
@@ -433,12 +498,23 @@ async function createList() {
   openList(code);
 }
 
+function cleanCode(raw) {
+  let s = String(raw || "").trim();
+  const i = s.indexOf("list=");
+  if (i >= 0) s = s.slice(i + 5);
+  s = s.split("&")[0].split("#")[0];
+  return s.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+}
+
 async function join() {
-  const raw = $("joinCode").value.trim();
-  const code = (raw.split("list=")[1] || raw).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const code = cleanCode($("joinCode").value);
   if (!code) return;
-  const snap = await getDoc(doc(db, "lists", code));
-  if (!snap.exists()) { alert("Такого списка нет — проверь код."); return; }
+  if (navigator.onLine) {
+    try {
+      const snap = await getDoc(doc(db, "lists", code));
+      if (!snap.exists()) { alert("Такого списка нет — проверь код."); return; }
+    } catch (e) { console.error(e); }
+  }
   openList(code);
 }
 
@@ -457,15 +533,32 @@ function renderSorts() {
 }
 
 function renderTotal() {
-  const txt = totalsText(sumTotals(items));
+  const all = sumTotals(items);
+  const done = sumTotals(items.filter(function (d) { return d.done; }));
+  const left = {};
+  Object.keys(all).forEach(function (k) {
+    const v = round2((all[k] || 0) - (done[k] || 0));
+    if (v > 0) left[k] = v;
+  });
+  const tAll = totalsText(all);
+  const tDone = totalsText(done);
+  const tLeft = totalsText(left);
   const box = $("listTotal");
   box.textContent = "";
-  if (!txt) { box.style.display = "none"; return; }
+  if (!tAll) { box.style.display = "none"; return; }
   box.style.display = "block";
-  box.append("Итого по ценам: ");
-  const b = document.createElement("b");
-  b.textContent = txt;
-  box.appendChild(b);
+  function line(cls, label, val) {
+    const d = document.createElement("div");
+    d.className = "tline" + (cls ? " " + cls : "");
+    d.append(label);
+    const b = document.createElement("b");
+    b.textContent = val;
+    d.appendChild(b);
+    return d;
+  }
+  box.appendChild(line("first", "Итого по списку: ", tAll));
+  if (tDone) box.appendChild(line("", "Отмечено: ", tDone));
+  if (tDone && tLeft) box.appendChild(line("", "Осталось: ", tLeft));
 }
 
 function ts(x) { return (x && x.createdAt && x.createdAt.toMillis) ? x.createdAt.toMillis() : 0; }
@@ -538,7 +631,13 @@ async function addItem() {
   const text = input.value.trim();
   if (!text || !curList) return;
   input.value = "";
-  await addDoc(collection(db, "lists", curList, "items"), { text: text, done: false, createdAt: serverTimestamp() });
+  try {
+    await addDoc(collection(db, "lists", curList, "items"), { text: text, done: false, createdAt: serverTimestamp() });
+  } catch (e) {
+    console.error(e);
+    input.value = text;
+    alert(navigator.onLine ? "Не получилось добавить пункт. Попробуй ещё раз." : "Нет связи — пункт не сохранился. Текст остался в поле, попробуй, когда сеть вернётся.");
+  }
 }
 
 /* ---------- экран списка ---------- */
@@ -550,6 +649,8 @@ function stopListSubs() {
 }
 
 function openList(code) {
+  code = cleanCode(code);
+  if (!code) return;
   stopListSubs();
   curList = code;
   curItem = null;
@@ -745,7 +846,14 @@ async function addNote() {
   if (kind === "price" && money) { payload.amount = money.amount; payload.currency = money.cur; }
 
   input.value = "";
-  await addDoc(collection(db, "lists", curList, "items", curItem, "notes"), payload);
+  try {
+    await addDoc(collection(db, "lists", curList, "items", curItem, "notes"), payload);
+  } catch (e) {
+    console.error(e);
+    input.value = text;
+    alert(navigator.onLine ? "Не получилось добавить заметку. Попробуй ещё раз." : "Нет связи — заметка не сохранилась. Текст остался в поле, попробуй, когда сеть вернётся.");
+    return;
+  }
 
   if (kind === "price" && money) {
     try {
@@ -785,20 +893,61 @@ $("noteText").addEventListener("keydown", e => { if (e.key === "Enter") addNote(
 $("newTitle").addEventListener("keydown", e => { if (e.key === "Enter") createList(); });
 $("joinCode").addEventListener("keydown", e => { if (e.key === "Enter") join(); });
 
-(async () => {
+/* ---------- связь и офлайн ---------- */
+
+function netBar(text, good) {
+  const bar = document.getElementById("netBar");
+  if (!bar) return;
+  if (!text) { bar.className = "netbar"; bar.textContent = ""; return; }
+  bar.textContent = text;
+  bar.className = "netbar on" + (good ? " good" : "");
+}
+
+let netToastTimer = null;
+
+function syncNet() {
+  if (netToastTimer) { clearTimeout(netToastTimer); netToastTimer = null; }
+  if (navigator.onLine) { netBar(""); return; }
+  netBar("Нет связи. Всё, что отметишь и добавишь, сохраню на этом устройстве и досылаю, когда сеть вернётся.");
+}
+
+window.addEventListener("offline", syncNet);
+
+window.addEventListener("online", async function () {
+  netBar("Связь вернулась — досылаю изменения…", true);
   try {
-    await signInAnonymously(auth);
+    if (!auth.currentUser) { await signInAnonymously(auth); }
+  } catch (e) { console.error(e); }
+  try { refreshMyListTitles(); } catch (e) { }
+  if (netToastTimer) clearTimeout(netToastTimer);
+  netToastTimer = setTimeout(function () { netBar(""); }, 3500);
+});
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("./sw.js").catch(function (e) { console.warn("service worker", e); });
+  });
+}
+
+(async () => {
+  syncNet();
+  let signed = false;
+  try {
+    if (typeof auth.authStateReady === "function") { try { await auth.authStateReady(); } catch (e) { } }
+    if (!auth.currentUser) await signInAnonymously(auth);
+    signed = !!auth.currentUser;
   } catch (e) {
-    alert("Не получилось войти. Проверь, что в Firebase включён анонимный вход (Authentication → Sign-in method → Anonymous).");
     console.error(e);
-    return;
+    if (navigator.onLine) {
+      alert("Не получилось войти. Проверь, что в Firebase включён анонимный вход (Authentication → Sign-in method → Anonymous).");
+    }
   }
   renderSorts();
   ensureMyListsUI();
- renderMyLists();
- refreshMyListTitles();
- const code = new URLSearchParams(location.search).get("list");
-  if (code) openList(code.trim().toUpperCase());
+  renderMyLists();
+  if (signed) refreshMyListTitles();
+  const code = cleanCode(new URLSearchParams(location.search).get("list") || "");
+  if (code) openList(code);
 })();
 </script>
 </body>
