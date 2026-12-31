@@ -994,7 +994,13 @@ async function pushMyLists() {
  const u = auth.currentUser;
  if (!u || u.isAnonymous) return;
  try {
-  await setDoc(doc(db, "users", u.uid), { mylists: loadMyLists(), updatedAt: Date.now() }, { merge: true });
+  const clean = loadMyLists().map(function (it) {
+   const o = { code: it.code, title: it.title || "", at: it.at || 0, gone: !!it.gone };
+   if (typeof it.total === "number") o.total = it.total;
+   if (typeof it.done === "number") o.done = it.done;
+   return o;
+  });
+  await setDoc(doc(db, "users", u.uid), { mylists: clean, updatedAt: Date.now() }, { merge: true });
  } catch (e) { console.warn("sync mylists", e); }
 }
 
@@ -1028,6 +1034,7 @@ async function doSignIn() {
  try {
   await signInWithEmailAndPassword(auth, email, pass);
   authMsg("Готово, вы вошли.", true);
+  pullMyLists();
   const p = document.getElementById("authPass");
   if (p) p.value = "";
   show("home");
@@ -1054,6 +1061,7 @@ async function doSignUp() {
    await createUserWithEmailAndPassword(auth, email, pass);
   }
   authMsg("Аккаунт создан, вы вошли.", true);
+  pullMyLists();
   const p = document.getElementById("authPass");
   if (p) p.value = "";
   show("home");
