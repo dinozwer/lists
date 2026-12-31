@@ -14,7 +14,7 @@ h1{font-size:22px;margin:14px 0 6px}
 label{font-size:13px;color:var(--muted)}
 .hint{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.35}
 .card{background:var(--card);border-radius:16px;padding:14px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
-input[type=text],select,textarea{width:100%;padding:11px 12px;border:1px solid #ddd6cc;border-radius:12px;background:#fff;font:inherit}
+input[type=text],input[type=email],input[type=password],select,textarea{width:100%;padding:11px 12px;border:1px solid #ddd6cc;border-radius:12px;background:#fff;font:inherit}
 button{border:0;border-radius:12px;padding:11px 14px;background:var(--acc);color:#fff;font:inherit;cursor:pointer}
 button.ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)}
 button.mini{background:none;border:0;color:var(--muted);padding:6px 8px;font-size:14px}
@@ -68,6 +68,15 @@ button.mini{background:none;border:0;color:var(--muted);padding:6px 8px;font-siz
   <section id="home" class="screen on">
     <h1>Общие списки</h1>
     <p class="sub">Создай список, отправь ссылку — и правки увидят все.</p>
+ <div class="card" id="accCard">
+  <label>Аккаунт</label>
+  <div id="accBody" style="margin-top:6px;font-size:14px;line-height:1.4"></div>
+  <div class="row" style="margin-top:10px">
+   <button class="ghost" id="btnAuthOpen">Войти или создать аккаунт</button>
+  </div>
+  <div class="hint">Почта подойдёт любая: Яндекс, Mail.ru, Gmail. Аккаунт нужен, чтобы «Мои списки» открывались и на другом телефоне.</div>
+ </div>
+
 
     <div class="card">
       <label>Новый список</label>
@@ -86,7 +95,38 @@ button.mini{background:none;border:0;color:var(--muted);padding:6px 8px;font-siz
     </div>
   </section>
 
-  <section id="list" class="screen">
+   <section id="auth" class="screen">
+  <button class="mini" id="btnAuthBack" style="margin-top:12px">← Назад</button>
+  <h1>Вход</h1>
+  <p class="sub">Почта и пароль — подойдёт любой ящик: Яндекс, Mail.ru, Gmail.</p>
+
+  <div class="card">
+   <label>Почта</label>
+   <div class="row" style="margin-top:6px">
+    <input type="email" id="authEmail" placeholder="name@mail.ru" autocomplete="email">
+   </div>
+   <label style="display:block;margin-top:10px">Пароль</label>
+   <div class="row" style="margin-top:6px">
+    <input type="password" id="authPass" placeholder="минимум 6 символов" autocomplete="current-password">
+   </div>
+   <div class="row" style="margin-top:12px;flex-wrap:wrap">
+    <button id="btnSignIn">Войти</button>
+    <button class="ghost" id="btnSignUp">Создать аккаунт</button>
+   </div>
+   <div class="row" style="margin-top:8px;flex-wrap:wrap">
+    <button class="ghost" id="btnEmailLink">Прислать ссылку на почту</button>
+    <button class="mini" id="btnReset">Забыли пароль?</button>
+   </div>
+   <div class="hint" id="authMsg"></div>
+  </div>
+
+  <div class="card">
+   <label>Можно и без регистрации</label>
+   <div class="hint" style="margin-top:6px">Гостевой режим работает как раньше: списки открываются по коду или ссылке, а «Мои списки» гостя хранятся на этом устройстве.</div>
+  </div>
+ </section>
+
+<section id="list" class="screen">
     <div class="row" style="justify-content:space-between;margin-top:12px">
       <button class="mini" id="btnHome">← К спискам</button>
       <button class="ghost" id="btnShare" style="padding:8px 12px">Поделиться</button>
@@ -136,7 +176,7 @@ button.mini{background:none;border:0;color:var(--muted);padding:6px 8px;font-siz
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getAuth, signInAnonymously, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, EmailAuthProvider, linkWithCredential, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink, sendPasswordResetEmail, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, getDocs, setDoc, addDoc, deleteDoc, updateDoc, increment,
   collection, onSnapshot, query, orderBy, serverTimestamp
@@ -183,6 +223,7 @@ function loadMyLists() {
 }
 function saveMyLists(arr) {
  try { localStorage.setItem("mylists", JSON.stringify(arr)); } catch (e) { }
+ schedulePushMyLists();
 }
 function rememberList(code, title) {
  if (!code) return;
@@ -893,6 +934,200 @@ $("noteText").addEventListener("keydown", e => { if (e.key === "Enter") addNote(
 $("newTitle").addEventListener("keydown", e => { if (e.key === "Enter") createList(); });
 $("joinCode").addEventListener("keydown", e => { if (e.key === "Enter") join(); });
 
+/* ---------- аккаунт ---------- */
+
+function authMsg(t, good) {
+ const el = document.getElementById("authMsg");
+ if (!el) return;
+ el.textContent = t || "";
+ el.style.color = good ? "#3f7a54" : "#b0492c";
+}
+
+function authErr(e) {
+ const c = (e && e.code) || "";
+ if (c.indexOf("email-already-in-use") >= 0) return "Такая почта уже зарегистрирована — нажми «Войти».";
+ if (c.indexOf("invalid-email") >= 0 || c.indexOf("missing-email") >= 0) return "Проверь адрес почты.";
+ if (c.indexOf("weak-password") >= 0) return "Пароль слишком короткий — нужно минимум 6 символов.";
+ if (c.indexOf("wrong-password") >= 0 || c.indexOf("user-not-found") >= 0 || c.indexOf("invalid-credential") >= 0 || c.indexOf("invalid-login") >= 0) return "Почта или пароль не подходят.";
+ if (c.indexOf("too-many-requests") >= 0) return "Слишком много попыток. Подожди пару минут и попробуй снова.";
+ if (c.indexOf("network") >= 0) return "Нет связи с сервером. Проверь интернет.";
+ if (c.indexOf("operation-not-allowed") >= 0) return "Этот способ входа выключен в настройках проекта.";
+ if (c.indexOf("unauthorized-continue-uri") >= 0) return "Этот адрес сайта не разрешён для входа по ссылке.";
+ return "Не получилось. Попробуй ещё раз.";
+}
+
+function renderAccount() {
+ const body = document.getElementById("accBody");
+ const openBtn = document.getElementById("btnAuthOpen");
+ if (!body) return;
+ const u = auth.currentUser;
+ body.textContent = "";
+ const line = document.createElement("div");
+ if (u && !u.isAnonymous) {
+  line.textContent = "Вы вошли как " + (u.email || "аккаунт");
+  const out = document.createElement("button");
+  out.className = "mini";
+  out.textContent = "Выйти";
+  out.style.marginTop = "6px";
+  out.onclick = async function () {
+   try { await signOut(auth); } catch (e) { console.warn(e); }
+   try { if (!auth.currentUser && !isSignInWithEmailLink(auth, location.href)) await signInAnonymously(auth); } catch (e) { console.warn(e); }
+   authMsg("Вы вышли.");
+   renderAccount();
+  };
+  body.append(line, out);
+  if (openBtn) openBtn.style.display = "none";
+ } else {
+  line.textContent = "Пока вы в гостях. Войдите — и «Мои списки» появятся на любом устройстве.";
+  body.appendChild(line);
+  if (openBtn) openBtn.style.display = "";
+ }
+}
+
+let pushTimer = null;
+function schedulePushMyLists() {
+ if (pushTimer) clearTimeout(pushTimer);
+ pushTimer = setTimeout(function () { pushTimer = null; pushMyLists(); }, 700);
+}
+
+async function pushMyLists() {
+ const u = auth.currentUser;
+ if (!u || u.isAnonymous) return;
+ try {
+  await setDoc(doc(db, "users", u.uid), { mylists: loadMyLists(), updatedAt: Date.now() }, { merge: true });
+ } catch (e) { console.warn("sync mylists", e); }
+}
+
+async function pullMyLists() {
+ const u = auth.currentUser;
+ if (!u || u.isAnonymous) return;
+ try {
+  const snap = await getDoc(doc(db, "users", u.uid));
+  const remote = (snap.exists() && snap.data() && snap.data().mylists) || [];
+  const map = {};
+  remote.concat(loadMyLists()).forEach(function (it) {
+   if (!it || !it.code) return;
+   const old = map[it.code];
+   if (!old || (it.at || 0) > (old.at || 0)) map[it.code] = it;
+  });
+  const merged = Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) { return (b.at || 0) - (a.at || 0); }).slice(0, 50);
+  try { localStorage.setItem("mylists", JSON.stringify(merged)); } catch (e) { }
+  renderMyLists();
+  refreshMyListTitles();
+  pushMyLists();
+ } catch (e) { console.warn("pull mylists", e); }
+}
+
+function authEmailValue() { const el = document.getElementById("authEmail"); return el ? (el.value || "").trim() : ""; }
+function authPassValue() { const el = document.getElementById("authPass"); return el ? (el.value || "") : ""; }
+
+async function doSignIn() {
+ const email = authEmailValue(), pass = authPassValue();
+ if (!email || !pass) { authMsg("Введите почту и пароль."); return; }
+ authMsg("Вхожу…", true);
+ try {
+  await signInWithEmailAndPassword(auth, email, pass);
+  authMsg("Готово, вы вошли.", true);
+  const p = document.getElementById("authPass");
+  if (p) p.value = "";
+  show("home");
+  renderAccount();
+ } catch (e) { console.error(e); authMsg(authErr(e)); }
+}
+
+async function doSignUp() {
+ const email = authEmailValue(), pass = authPassValue();
+ if (!email || !pass) { authMsg("Введите почту и пароль."); return; }
+ authMsg("Создаю аккаунт…", true);
+ try {
+  const cred = EmailAuthProvider.credential(email, pass);
+  if (auth.currentUser && auth.currentUser.isAnonymous) {
+   try { await linkWithCredential(auth.currentUser, cred); }
+   catch (e1) {
+    const c1 = (e1 && e1.code) || "";
+    if (c1.indexOf("email-already-in-use") >= 0) { authMsg("Эта почта уже зарегистрирована — нажми «Войти»."); return; }
+    if (c1.indexOf("credential-already-in-use") >= 0) { authMsg("Эта почта уже зарегистрирована — нажми «Войти»."); return; }
+    if (c1.indexOf("provider-already-linked") >= 0) { await signInWithEmailAndPassword(auth, email, pass); }
+    else throw e1;
+   }
+  } else {
+   await createUserWithEmailAndPassword(auth, email, pass);
+  }
+  authMsg("Аккаунт создан, вы вошли.", true);
+  const p = document.getElementById("authPass");
+  if (p) p.value = "";
+  show("home");
+  renderAccount();
+ } catch (e) { console.error(e); authMsg(authErr(e)); }
+}
+
+async function doEmailLink() {
+ const email = authEmailValue();
+ if (!email) { authMsg("Напишите почту — пришлю на неё ссылку для входа."); return; }
+ authMsg("Отправляю ссылку…", true);
+ try {
+  await sendSignInLinkToEmail(auth, email, { url: location.origin + location.pathname, handleCodeInApp: true });
+  try { localStorage.setItem("emaillink", email); } catch (e) { }
+  authMsg("Ссылка отправлена на " + email + ". Откройте её на этом же устройстве — и войдёте без пароля.", true);
+ } catch (e) { console.error(e); authMsg(authErr(e)); }
+}
+
+async function doReset() {
+ const email = authEmailValue();
+ if (!email) { authMsg("Напишите почту, на которую зарегистрирован аккаунт."); return; }
+ try {
+  await sendPasswordResetEmail(auth, email);
+  authMsg("Письмо для смены пароля отправлено на " + email + ".", true);
+ } catch (e) { console.error(e); authMsg(authErr(e)); }
+}
+
+async function checkEmailLink() {
+ if (!isSignInWithEmailLink(auth, location.href)) return;
+ try { if (typeof auth.authStateReady === "function") await auth.authStateReady(); } catch (e) { }
+ let email = "";
+ try { email = localStorage.getItem("emaillink") || ""; } catch (e) { }
+ if (!email) { try { email = new URLSearchParams(location.search).get("email") || ""; } catch (e) { } }
+ if (!email) email = (prompt("На какую почту пришла ссылка для входа?") || "").trim();
+ if (!email) return;
+ show("auth");
+ authMsg("Проверяю ссылку…", true);
+ try {
+  await signInWithEmailLink(auth, email, location.href);
+  try { localStorage.removeItem("emaillink"); } catch (e) { }
+  try { history.replaceState(null, "", location.pathname + (curList ? "?list=" + curList : "")); } catch (e) { }
+  authMsg("Вы вошли по ссылке.", true);
+  show("home");
+  renderAccount();
+ } catch (e) { console.error(e); authMsg(authErr(e)); }
+}
+
+(function wireAccount() {
+ const b1 = document.getElementById("btnAuthOpen");
+ if (b1) b1.onclick = function () { authMsg(""); show("auth"); };
+ const b2 = document.getElementById("btnAuthBack");
+ if (b2) b2.onclick = function () { show("home"); };
+ const b3 = document.getElementById("btnSignIn");
+ if (b3) b3.onclick = doSignIn;
+ const b4 = document.getElementById("btnSignUp");
+ if (b4) b4.onclick = doSignUp;
+ const b5 = document.getElementById("btnEmailLink");
+ if (b5) b5.onclick = doEmailLink;
+ const b6 = document.getElementById("btnReset");
+ if (b6) b6.onclick = doReset;
+ const p = document.getElementById("authPass");
+ if (p) p.addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); doSignIn(); } });
+ const e = document.getElementById("authEmail");
+ if (e) e.addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); const p2 = document.getElementById("authPass"); if (p2) p2.focus(); } });
+})();
+
+onAuthStateChanged(auth, function (u) {
+ renderAccount();
+ if (u && !u.isAnonymous) pullMyLists();
+});
+
+renderAccount();
+checkEmailLink();
+
 /* ---------- связь и офлайн ---------- */
 
 function netBar(text, good) {
@@ -916,7 +1151,7 @@ window.addEventListener("offline", syncNet);
 window.addEventListener("online", async function () {
   netBar("Связь вернулась — досылаю изменения…", true);
   try {
-    if (!auth.currentUser) { await signInAnonymously(auth); }
+    if (!auth.currentUser && !isSignInWithEmailLink(auth, location.href)) { await signInAnonymously(auth); }
   } catch (e) { console.error(e); }
   try { refreshMyListTitles(); } catch (e) { }
   if (netToastTimer) clearTimeout(netToastTimer);
@@ -934,7 +1169,7 @@ if ("serviceWorker" in navigator) {
   let signed = false;
   try {
     if (typeof auth.authStateReady === "function") { try { await auth.authStateReady(); } catch (e) { } }
-    if (!auth.currentUser) await signInAnonymously(auth);
+    if (!auth.currentUser && !isSignInWithEmailLink(auth, location.href)) await signInAnonymously(auth);
     signed = !!auth.currentUser;
   } catch (e) {
     console.error(e);
