@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Общие списки</title>
 <meta name="theme-color" content="#c2703d">
+<script>try{var t=localStorage.getItem("theme")||"auto";var d=t==="dark"||(t==="auto"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.setAttribute("data-theme",d?"dark":"light");var a=localStorage.getItem("accent");if(a)document.documentElement.style.setProperty("--acc",a);}catch(e){}</script>
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" type="image/svg+xml" href="./icon.svg">
 <link rel="apple-touch-icon" href="./icon.svg">
@@ -66,6 +67,23 @@ button.mini{background:none;border:0;color:var(--muted);padding:6px 8px;font-siz
 .total .tline:first-child{margin-top:0}
 .total .tline b{font-size:15px}
 .total .tline.first b{font-size:19px}
+/* ---------- оформление ---------- */
+[data-theme="dark"]{--bg:#131211;--card:#1e1c19;--ink:#f1ede6;--muted:#a19889;--ok:#6cc08a}
+[data-theme="dark"] input[type=text],[data-theme="dark"] input[type=email],[data-theme="dark"] input[type=password],[data-theme="dark"] select,[data-theme="dark"] textarea{background:#26231f;border-color:#3a352e;color:var(--ink)}
+[data-theme="dark"] .chip{background:#26231f;border-color:#3a352e}
+[data-theme="dark"] .total{background:#2a2118;border-color:#3f3123;color:#e6c39b}
+[data-theme="dark"] .item,[data-theme="dark"] .note,[data-theme="dark"] .myitem{background:var(--card)}
+[data-theme="dark"] .note{border-left-color:#4a443b}
+[data-theme="dark"] .note.price{background:#1d2a21;border-left-color:var(--ok)}
+[data-theme="dark"] .chk{background:#26231f;border-color:#4a443b}
+[data-theme="dark"] .myitem{border-color:#38332c}
+[data-theme="dark"] .netbar{background:#33271a;border-color:#4b3a22;color:#e3b385}
+[data-theme="dark"] .netbar.good{background:#1c2a22;border-color:#2e4a39;color:#8fd0a6}
+[data-theme="dark"] .card{box-shadow:none}
+.swatches{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.sw{width:30px;height:30px;border-radius:50%;border:0;padding:0;cursor:pointer;box-shadow:0 0 0 1px rgba(0,0,0,.18)}
+.sw.on{outline:2px solid var(--ink);outline-offset:2px}
+input.sw{-webkit-appearance:none;appearance:none;overflow:hidden}
 </style>
 </head>
 <body>
@@ -1142,6 +1160,114 @@ onAuthStateChanged(auth, function (u) {
 
 renderAccount();
 checkEmailLink();
+
+/* ---------- оформление: тема и цвет ---------- */
+var ACCENTS = [["Терракота", "#c2703d"], ["Мята", "#2f9e7a"], ["Море", "#3f6fc2"], ["Слива", "#7a55b8"], ["Роза", "#c2567a"], ["Графит", "#4d4a45"]];
+var THEMES = [["auto", "Авто"], ["light", "Светлая"], ["dark", "Тёмная"]];
+var themeMode = "auto", accent = ACCENTS[0][1];
+try { themeMode = localStorage.getItem("theme") || "auto"; accent = localStorage.getItem("accent") || ACCENTS[0][1]; } catch (e) { }
+var mqDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+
+function isDarkNow() { return themeMode === "dark" || (themeMode === "auto" && !!(mqDark && mqDark.matches)); }
+
+function applyLook() {
+  var dark = isDarkNow();
+  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  document.documentElement.style.setProperty("--acc", accent);
+  var meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", dark ? "#131211" : "#f6f4f1");
+  syncLookUI();
+}
+
+function setAccent(v) {
+  accent = v;
+  try { localStorage.setItem("accent", accent); } catch (e) { }
+  document.documentElement.style.setProperty("--acc", accent);
+  syncLookUI();
+}
+
+function ensureLookUI() {
+  if (document.getElementById("lookCard")) return;
+  var inp = document.getElementById("joinCode");
+  if (!inp) return;
+  var anchor = inp.closest(".card");
+  if (!anchor || !anchor.parentNode) return;
+  var card = document.createElement("div");
+  card.className = "card";
+  card.id = "lookCard";
+  var lab = document.createElement("label");
+  lab.textContent = "Оформление";
+  var tr = document.createElement("div");
+  tr.className = "chips";
+  tr.id = "themeRow";
+  var lab2 = document.createElement("label");
+  lab2.textContent = "Цвет кнопок";
+  lab2.style.display = "block";
+  lab2.style.marginTop = "4px";
+  var sr = document.createElement("div");
+  sr.className = "swatches";
+  sr.id = "swRow";
+  var hint = document.createElement("div");
+  hint.className = "hint";
+  hint.textContent = "Тема и цвет запоминаются на этом устройстве.";
+  card.append(lab, tr, lab2, sr, hint);
+  anchor.parentNode.insertBefore(card, anchor.nextSibling);
+
+  THEMES.forEach(function (p) {
+    var b = document.createElement("button");
+    b.className = "chip";
+    b.textContent = p[1];
+    b.dataset.mode = p[0];
+    b.onclick = function () {
+      themeMode = p[0];
+      try { localStorage.setItem("theme", themeMode); } catch (e) { }
+      applyLook();
+    };
+    tr.appendChild(b);
+  });
+  ACCENTS.forEach(function (p) {
+    var b = document.createElement("button");
+    b.className = "sw";
+    b.style.background = p[1];
+    b.title = p[0];
+    b.setAttribute("aria-label", p[0]);
+    b.dataset.color = p[1];
+    b.onclick = function () { setAccent(p[1]); };
+    sr.appendChild(b);
+  });
+  var col = document.createElement("input");
+  col.type = "color";
+  col.className = "sw";
+  col.id = "accColor";
+  col.title = "Свой цвет";
+  col.value = accent;
+  col.oninput = function () { setAccent(col.value); };
+  sr.appendChild(col);
+}
+
+function syncLookUI() {
+  var tr = document.getElementById("themeRow");
+  if (!tr) return;
+  Array.prototype.forEach.call(tr.children, function (b) {
+    b.className = "chip" + (b.dataset.mode === themeMode ? " on" : "");
+  });
+  var sr = document.getElementById("swRow");
+  if (!sr) return;
+  Array.prototype.forEach.call(sr.querySelectorAll("button.sw"), function (b) {
+    b.className = "sw" + (String(b.dataset.color).toLowerCase() === String(accent).toLowerCase() ? " on" : "");
+  });
+  var col = document.getElementById("accColor");
+  if (col && String(col.value).toLowerCase() !== String(accent).toLowerCase()) col.value = accent;
+}
+
+if (mqDark) {
+  var onScheme = function () { if (themeMode === "auto") applyLook(); };
+  if (mqDark.addEventListener) mqDark.addEventListener("change", onScheme);
+  else if (mqDark.addListener) mqDark.addListener(onScheme);
+}
+
+ensureLookUI();
+applyLook();
 
 /* ---------- связь и офлайн ---------- */
 
