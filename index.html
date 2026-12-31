@@ -36,6 +36,8 @@ button.mini{background:none;border:0;color:var(--muted);padding:6px 8px;font-siz
 .item .t{flex:1;line-height:1.35;cursor:pointer}
 .item.done .name{text-decoration:line-through;color:var(--muted)}
 .item .sum{display:block;font-size:12px;color:var(--ok);margin-top:3px}
+.item .rate{display:block;font-size:12px;color:#a8761f;margin-top:3px;font-weight:600}
+.ratepick .chip{padding:7px 12px;min-width:36px;text-align:center}
 .chk{width:24px;height:24px;border-radius:7px;border:2px solid #ccc4b8;display:grid;place-items:center;flex:0 0 auto;cursor:pointer;background:#fff;color:#fff;font-size:15px}
 .chk.on{background:var(--acc);border-color:var(--acc)}
 .note{background:#fff;border-radius:12px;padding:10px 12px;margin-bottom:8px;border-left:3px solid #ccc4b8}
@@ -73,6 +75,7 @@ button.mini{background:none;border:0;color:var(--muted);padding:6px 8px;font-siz
 [data-theme="dark"] .chip{background:#26231f;border-color:#3a352e}
 [data-theme="dark"] .total{background:#2a2118;border-color:#3f3123;color:#e6c39b}
 [data-theme="dark"] .item,[data-theme="dark"] .note,[data-theme="dark"] .myitem{background:var(--card)}
+[data-theme="dark"] .item .rate{color:#e0b464}
 [data-theme="dark"] .note{border-left-color:#4a443b}
 [data-theme="dark"] .note.price{background:#1d2a21;border-left-color:var(--ok)}
 [data-theme="dark"] .chk{background:#26231f;border-color:#4a443b}
@@ -420,6 +423,7 @@ function editNote(el, id, n) {
   const payload = { text: v, kind: kind };
   if (kind === "price" && money) { payload.amount = money.amount; payload.currency = money.cur; }
   else { payload.amount = null; payload.currency = null; }
+  payload.rating = (kind === "rate") ? parseRate(v, "rate") : null;
   try { await updateDoc(doc(db, "lists", curList, "items", curItem, "notes", id), payload); } catch (e) { console.error(e); cancel(); }
  };
  inp.addEventListener("keydown", function (ev) {
@@ -526,6 +530,24 @@ function detectMoney(text, kind) {
   if (kind === "price") {
     const nm = t.match(NUM_RE);
     if (nm) { const a = numOf(nm[1]); if (isFinite(a) && a > 0) return { amount: round2(a), cur: "RUB" }; }
+  }
+  return null;
+}
+
+function parseRate(text, kind) {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  if (!t) return null;
+  let m = t.match(/(\d{1,2}(?:[.,]\d)?)\s*(?:\/|из)\s*10(?![0-9])/i);
+  if (m) {
+    const v = parseFloat(m[1].replace(",", "."));
+    if (isFinite(v) && v > 0 && v <= 10) return Math.round(v * 10) / 10;
+  }
+  if (kind === "rate") {
+    m = t.match(/(\d{1,2}(?:[.,]\d)?)/);
+    if (m) {
+      const v2 = parseFloat(m[1].replace(",", "."));
+      if (isFinite(v2) && v2 > 0 && v2 <= 10) return Math.round(v2 * 10) / 10;
+    }
   }
   return null;
 }
@@ -647,6 +669,43 @@ function renderItems() {
   arr.forEach(d => box.appendChild(itemEl(d)));
 }
 
+function ratePick(t, d) {
+  if (t.querySelector(".edrow")) return;
+  const kids = Array.from(t.childNodes);
+  const cur = (typeof d.rate === "number") ? d.rate : null;
+  const row = document.createElement("div");
+  row.className = "edrow ratepick";
+  row.onclick = function (ev) { ev.stopPropagation(); };
+  function cancel() { t.innerHTML = ""; kids.forEach(function (k) { t.appendChild(k); }); }
+  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].forEach(function (n) {
+    const b = document.createElement("button");
+    b.className = "chip" + (cur === n ? " on" : "");
+    b.textContent = n;
+    b.onclick = async function () {
+      try { await updateDoc(doc(db, "lists", curList, "items", d.id), { rate: n }); }
+      catch (e) { console.error(e); cancel(); }
+    };
+    row.appendChild(b);
+  });
+  if (cur !== null) {
+    const cl = document.createElement("button");
+    cl.className = "mini";
+    cl.textContent = "Убрать оценку";
+    cl.onclick = async function () {
+      try { await updateDoc(doc(db, "lists", curList, "items", d.id), { rate: null }); }
+      catch (e) { console.error(e); cancel(); }
+    };
+    row.appendChild(cl);
+  }
+  const no = document.createElement("button");
+  no.className = "mini";
+  no.textContent = "Отмена";
+  no.onclick = cancel;
+  row.appendChild(no);
+  t.innerHTML = "";
+  t.appendChild(row);
+}
+
 function itemEl(d) {
   const el = document.createElement("div");
   el.className = "item" + (d.done ? " done" : "");
@@ -669,6 +728,15 @@ function itemEl(d) {
     s.textContent = "💰 " + tot;
     t.appendChild(s);
   }
+  const rv = (typeof d.rate === "number") ? d.rate : null;
+  if (rv !== null) {
+    const rs = document.createElement("span");
+    rs.className = "rate";
+    rs.title = "Оценка";
+    rs.textContent = "⭐ " + rv + "/10";
+    rs.onclick = (ev) => { ev.stopPropagation(); ratePick(t, d); };
+    t.appendChild(rs);
+  }
   t.onclick = () => openItem(d.id, d.text);
 
   const del = document.createElement("button");
@@ -688,7 +756,12 @@ function itemEl(d) {
  ed.textContent = "✎";
  ed.title = "Изменить пункт";
  ed.onclick = () => editItem(t, d);
- el.append(chk, t, ed, del);
+   const rb = document.createElement("button");
+  rb.className = "mini";
+  rb.textContent = rv !== null ? "⭐" : "☆";
+  rb.title = rv !== null ? "Изменить оценку" : "Поставить оценку";
+  rb.onclick = (ev) => { ev.stopPropagation(); ratePick(t, d); };
+  el.append(chk, t, rb, ed, del);
   return el;
 }
 
@@ -864,6 +937,14 @@ async function reconcile(itemId, sums) {
   catch (e) { console.warn(e); }
 }
 
+async function reconcileRate(itemId, avg) {
+  if (avg === null || !isFinite(avg)) return;
+  const cur = itemsCache[itemId] && itemsCache[itemId].rate;
+  if (typeof cur === "number") return;
+  try { await updateDoc(doc(db, "lists", curList, "items", itemId), { rate: Math.round(avg * 10) / 10 }); }
+  catch (e) { console.warn(e); }
+}
+
 function openItem(id, text) {
   curItem = id;
   if (unsubNotes) { unsubNotes(); unsubNotes = null; }
@@ -878,6 +959,7 @@ function openItem(id, text) {
     const box = $("notes");
     box.innerHTML = "";
     const sums = {};
+    let rsum = 0, rcnt = 0;
 
     if (snap.empty) {
       const e = document.createElement("div");
@@ -891,11 +973,14 @@ function openItem(id, text) {
       let amount = n.amount, cur = n.currency;
       if (!amount) { const m = detectMoney(n.text, n.kind === "price" ? "price" : "note"); if (m) { amount = m.amount; cur = m.cur; } }
       if (amount) sums[cur || "RUB"] = (sums[cur || "RUB"] || 0) + amount;
+      const nrate = (typeof n.rating === "number") ? n.rating : parseRate(n.text, n.kind);
+      if (nrate !== null) { rsum += nrate; rcnt++; }
       box.appendChild(noteEl(d.id, n, amount, cur));
     });
 
     renderItemTotal(sums);
     reconcile(id, sums);
+    if (rcnt) reconcileRate(id, rsum / rcnt);
   });
 }
 
@@ -910,6 +995,8 @@ async function addNote() {
 
   const payload = { text: text, kind: kind, author: myName(), createdAt: serverTimestamp() };
   if (kind === "price" && money) { payload.amount = money.amount; payload.currency = money.cur; }
+  const rateVal = (kind === "rate") ? parseRate(text, "rate") : null;
+  if (rateVal !== null) payload.rating = rateVal;
 
   input.value = "";
   try {
@@ -925,6 +1012,11 @@ async function addNote() {
     try {
       await updateDoc(doc(db, "lists", curList, "items", curItem), { ["totals." + money.cur]: increment(money.amount) });
     } catch (e) { console.warn(e); }
+  }
+
+  if (kind === "rate" && rateVal !== null) {
+    try { await updateDoc(doc(db, "lists", curList, "items", curItem), { rate: rateVal }); }
+    catch (e) { console.warn(e); }
   }
 }
 
