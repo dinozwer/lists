@@ -320,7 +320,7 @@ function renderMyLists() {
   mx.title = "Убрать из моих списков";
   mx.onclick = function (ev) {
    ev.stopPropagation();
-   saveMyLists(loadMyLists().filter(function (x) { return x.code !== it.code; }));
+   if (!confirm("Убрать список «" + (it.title || it.code) + "» из моих списков? Сам список и ссылка останутся — вернуть можно по коду " + it.code + ".")) return; saveMyLists(loadMyLists().filter(function (x) { return x.code !== it.code; }));
    renderMyLists();
   };
   row.append(mt, mx);
